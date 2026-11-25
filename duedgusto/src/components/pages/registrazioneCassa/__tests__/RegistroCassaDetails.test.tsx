@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 // ── Mock delle dipendenze (pattern ProfilePage.test.tsx: vi.mock dei moduli hook, NON MockedProvider) ──
 
 const mockReceiveUtente = vi.fn();
+const mockSetConfirmValues = vi.fn();
 vi.mock("../../../../store/useStore", () => {
   const mockStore = Object.assign(vi.fn(), {
     getState: vi.fn(() => ({})),
@@ -139,7 +140,7 @@ function setupStore({ amministratore = false }: { amministratore?: boolean } = {
       isOpen: () => true,
       getNextOperatingDate: (date: Date) => date,
       setFormDirty: vi.fn(),
-      setConfirmValues: vi.fn(),
+      setConfirmValues: mockSetConfirmValues,
       userTheme: { mode: "light", theme: "light" },
     } as unknown as Store;
     return selector(state);
@@ -246,5 +247,64 @@ describe("RegistroCassaDetails (smoke)", () => {
 
     renderRegistroCassaDetails();
     expect(screen.getByText("Caricamento...")).toBeInTheDocument();
+  });
+});
+
+describe("RegistroCassaDetails - Chiudi Cassa salva prima di chiudere", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setupStore();
+    setupQueries(mockRegistroCassa);
+  });
+
+  async function clickChiudiCassaAndAccept() {
+    fireEvent.click(screen.getByText("Chiudi Cassa"));
+    await waitFor(() => expect(mockSetConfirmValues).toHaveBeenCalled());
+    const dialog = mockSetConfirmValues.mock.lastCall![0];
+    dialog.onAccept();
+    return dialog;
+  }
+
+  it("salva il registro e poi lo chiude con l'id restituito dal salvataggio", async () => {
+    mockSubmitRegistroCassa.mockResolvedValue({ id: 42, pagamentiFornitori: [] });
+    mockCloseCashRegister.mockResolvedValue({ id: 42 });
+    renderRegistroCassaDetails("2026-06-10");
+
+    await clickChiudiCassaAndAccept();
+
+    await waitFor(() => expect(mockCloseCashRegister).toHaveBeenCalledWith(42));
+    expect(mockSubmitRegistroCassa).toHaveBeenCalledTimes(1);
+    expect(mockSubmitRegistroCassa.mock.invocationCallOrder[0]).toBeLessThan(mockCloseCashRegister.mock.invocationCallOrder[0]);
+  });
+
+  it("non chiude la cassa se il salvataggio fallisce", async () => {
+    mockSubmitRegistroCassa.mockResolvedValue(null);
+    renderRegistroCassaDetails("2026-06-10");
+
+    await clickChiudiCassaAndAccept();
+
+    await waitFor(() => expect(mockSubmitRegistroCassa).toHaveBeenCalledTimes(1));
+    expect(mockCloseCashRegister).not.toHaveBeenCalled();
+  });
+
+  it("non salva né chiude se l'utente annulla la conferma", async () => {
+    renderRegistroCassaDetails("2026-06-10");
+
+    fireEvent.click(screen.getByText("Chiudi Cassa"));
+    await waitFor(() => expect(mockSetConfirmValues).toHaveBeenCalled());
+    mockSetConfirmValues.mock.lastCall![0].onCancel();
+
+    await new Promise((r) => setTimeout(r, 0));
+    expect(mockSubmitRegistroCassa).not.toHaveBeenCalled();
+    expect(mockCloseCashRegister).not.toHaveBeenCalled();
+  });
+
+  it("avvisa nella conferma che le modifiche verranno salvate prima della chiusura", async () => {
+    renderRegistroCassaDetails("2026-06-10");
+
+    fireEvent.click(screen.getByText("Chiudi Cassa"));
+    await waitFor(() => expect(mockSetConfirmValues).toHaveBeenCalled());
+
+    expect(mockSetConfirmValues.mock.lastCall![0].content).toMatch(/salvat/i);
   });
 });

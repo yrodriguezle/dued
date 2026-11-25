@@ -450,17 +450,29 @@ function RegistroCassaDetails() {
   const handleCloseCashRegister = async () => {
     const confirmed = await onConfirm({
       title: "Chiudi Cassa",
-      content: "Sei sicuro di voler chiudere definitivamente la cassa? Non sarà più possibile modificarla.",
-      acceptLabel: "Si, chiudi",
+      content:
+        "La cassa verrà prima salvata con i dati presenti a video e poi chiusa definitivamente: non sarà più possibile modificarla. Vuoi procedere?",
+      acceptLabel: "Si, salva e chiudi",
       cancelLabel: "Annulla",
     });
 
-    if (!confirmed || !formRef.current?.values.id) {
+    const form = formRef.current;
+    if (!confirmed || !form) {
+      return;
+    }
+
+    // La chiusura agisce sul registro persistito: senza questo salvataggio le modifiche
+    // a video (griglie incluse) andavano perse in silenzio. Si salva SEMPRE, non solo
+    // se dirty: saveRegistro chiude anche le celle in editing, che non risultano ancora
+    // in gridDirty. Se il salvataggio fallisce, la cassa NON si chiude.
+    const saved = await saveRegistro(form.values);
+    const registroId = formRef.current?.values.id;
+    if (!saved || !registroId) {
       return;
     }
 
     try {
-      await closeCashRegister(formRef.current.values.id);
+      await closeCashRegister(registroId);
       toast.success("Cassa chiusa con successo!", { position: "bottom-right" });
       formRef.current?.setStatus({
         formStatus: formStatuses.UPDATE,
