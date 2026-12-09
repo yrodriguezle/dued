@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 // ── Mock delle dipendenze (pattern ProfilePage.test.tsx: vi.mock dei moduli hook, NON MockedProvider) ──
 
@@ -297,6 +297,38 @@ describe("MonthlyClosureDetails (smoke)", () => {
     expect(screen.getByText("Elimina")).toBeInTheDocument();
     // Il salvataggio è ora per-riga: il pulsante "Salva" è stato rimosso
     expect(screen.queryByText("Salva")).not.toBeInTheDocument();
+  });
+
+  it("non mostra 'Riapri Mese' su una chiusura in bozza", () => {
+    renderMonthlyClosureDetails(5);
+    expect(screen.queryByText("Riapri Mese")).not.toBeInTheDocument();
+  });
+
+  it("su una chiusura CHIUSA mostra 'Riapri Mese' al posto di 'Chiudi Mese' ed 'Elimina'", () => {
+    setupQueries({ ...mockChiusuraBozza, stato: "CHIUSA" } as unknown as ChiusuraMensile);
+    renderMonthlyClosureDetails(5);
+
+    expect(screen.getByText("Riapri Mese")).toBeInTheDocument();
+    expect(screen.queryByText("Chiudi Mese")).not.toBeInTheDocument();
+    expect(screen.queryByText("Elimina")).not.toBeInTheDocument();
+  });
+
+  it("riapre il mese inviando il motivo e ricarica la chiusura; senza motivo non si può confermare", async () => {
+    setupQueries({ ...mockChiusuraBozza, stato: "CHIUSA" } as unknown as ChiusuraMensile);
+    renderMonthlyClosureDetails(5);
+
+    fireEvent.click(screen.getByText("Riapri Mese"));
+    // Il dialog aggiunge un secondo "Riapri Mese": l'ultimo è il pulsante di conferma.
+    const pulsanti = screen.getAllByRole("button", { name: /Riapri Mese/ });
+    const conferma = pulsanti[pulsanti.length - 1];
+    expect(conferma).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/Motivo della riapertura/), { target: { value: "  Spese mancanti  " } });
+    expect(conferma).toBeEnabled();
+    fireEvent.click(conferma);
+
+    await waitFor(() => expect(mockMutate).toHaveBeenCalledWith({ variables: { chiusuraId: mockChiusuraBozza.chiusuraId, motivo: "Spese mancanti" } }));
+    await waitFor(() => expect(mockRefetch).toHaveBeenCalled());
   });
 
   it("mostra l'alert quando la chiusura non viene trovata", () => {

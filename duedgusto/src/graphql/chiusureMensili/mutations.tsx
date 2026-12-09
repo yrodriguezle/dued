@@ -78,6 +78,30 @@ export const mutationChiudiChiusuraMensile: TypedDocumentNode<ChiudiChiusuraMens
   ${chiusuraMensileFragment}
 `;
 
+// ============ MUTATION: Riapri Chiusura Mensile ============
+
+interface RiapriChiusuraMensileData {
+  chiusureMensili: {
+    riapriChiusuraMensile: ChiusuraMensile;
+  };
+}
+
+interface RiapriChiusuraMensileVariables {
+  chiusuraId: number;
+  motivo: string;
+}
+
+export const mutationRiapriChiusuraMensile: TypedDocumentNode<RiapriChiusuraMensileData, RiapriChiusuraMensileVariables> = gql`
+  mutation RiapriChiusuraMensile($chiusuraId: Int!, $motivo: String!) {
+    chiusureMensili {
+      riapriChiusuraMensile(chiusuraId: $chiusuraId, motivo: $motivo) {
+        ...ChiusuraMensileFragment
+      }
+    }
+  }
+  ${chiusuraMensileFragment}
+`;
+
 // ============ MUTATION: Elimina Chiusura Mensile ============
 
 interface EliminaChiusuraMensileData {

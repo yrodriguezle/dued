@@ -30,6 +30,7 @@ import {
 import AppDialog from "../../common/dialog/AppDialog";
 import DeleteIcon from "@mui/icons-material/Delete";
 import LockIcon from "@mui/icons-material/Lock";
+import LockOpenIcon from "@mui/icons-material/LockOpen";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import RemoveCircleOutlineIcon from "@mui/icons-material/RemoveCircleOutline";
 import EventBusyIcon from "@mui/icons-material/EventBusy";
@@ -43,6 +44,7 @@ import {
   mutationCreaChiusuraMensile,
   mutationChiudiChiusuraMensile,
   mutationEliminaChiusuraMensile,
+  mutationRiapriChiusuraMensile,
   mutationAggiornaGiorniEsclusi,
 } from "../../../graphql/chiusureMensili/mutations";
 import PageTitleContext from "../../layout/headerBar/PageTitleContext";
@@ -105,6 +107,7 @@ const MonthlyClosureDetails = () => {
   const [creaChiusura, { loading: createLoading }] = useMutation(mutationCreaChiusuraMensile);
   const [chiudiChiusura, { loading: closeLoading }] = useMutation(mutationChiudiChiusuraMensile);
   const [eliminaChiusura, { loading: deleteLoading }] = useMutation(mutationEliminaChiusuraMensile);
+  const [riapriChiusura, { loading: reopenLoading }] = useMutation(mutationRiapriChiusuraMensile);
   const [aggiornaGiorniEsclusi, { loading: excludeLoading }] = useMutation(mutationAggiornaGiorniEsclusi);
   const [mutateSpesaCassa] = useMutation(mutationMutateSpesaCassa);
   const [eliminaSpesaCassa] = useMutation(mutationEliminaSpesaCassa);
@@ -114,6 +117,8 @@ const MonthlyClosureDetails = () => {
 
   const palette = useChartPalette();
   const [giorniMancantiModalOpen, setGiorniMancantiModalOpen] = useState(false);
+  const [riapriModalOpen, setRiapriModalOpen] = useState(false);
+  const [motivoRiapertura, setMotivoRiapertura] = useState("");
   const [registriEspansi, setRegistriEspansi] = useState(leggiRegistriEspansi);
   const toggleRegistriEspansi = useCallback(() => {
     salvaRegistriEspansi(!registriEspansi);
@@ -122,8 +127,9 @@ const MonthlyClosureDetails = () => {
 
   const anno = chiusuraMensile?.anno ?? newAnno;
   const mese = chiusuraMensile?.mese ?? newMese;
-  const isMutating = createLoading || closeLoading || deleteLoading || excludeLoading;
+  const isMutating = createLoading || closeLoading || deleteLoading || excludeLoading || reopenLoading;
   const isDraft = isNewMode || chiusuraMensile?.stato === statoChiusuraMensile.BOZZA;
+  const isChiusa = chiusuraMensile?.stato === statoChiusuraMensile.CHIUSA;
 
   const registriInclusi = useMemo(() => chiusuraMensile?.registriInclusi ?? [], [chiusuraMensile?.registriInclusi]);
 
@@ -374,7 +380,7 @@ const MonthlyClosureDetails = () => {
     if (!chiusuraMensile) return;
     const confirmed = await onConfirm({
       title: "Chiusura Mensile",
-      content: "Sei sicuro di voler chiudere definitivamente questo mese? L'operazione non è reversibile.",
+      content: "Sei sicuro di voler chiudere questo mese? Dopo la chiusura registri e spese del mese non sono più modificabili; potrà essere riaperto solo finché è l'ultimo mese chiuso.",
       acceptLabel: "Chiudi Mese",
       cancelLabel: "Annulla",
     });
@@ -399,6 +405,31 @@ const MonthlyClosureDetails = () => {
       showToast({ type: "error", position: "bottom-right", message, toastId: "close-error" });
     }
   }, [chiusuraMensile, onConfirm, chiudiChiusura, refetch]);
+
+  const handleApriRiapri = useCallback(() => {
+    setMotivoRiapertura("");
+    setRiapriModalOpen(true);
+  }, []);
+
+  const handleChiudiRiapri = useCallback(() => {
+    setRiapriModalOpen(false);
+  }, []);
+
+  const handleRiapriMese = useCallback(async () => {
+    if (!chiusuraMensile) return;
+    const motivo = motivoRiapertura.trim();
+    if (!motivo) return;
+
+    try {
+      await riapriChiusura({ variables: { chiusuraId: chiusuraMensile.chiusuraId, motivo } });
+      setRiapriModalOpen(false);
+      showToast({ type: "success", position: "bottom-right", message: "Mese riaperto: ora è di nuovo modificabile", autoClose: 2000, toastId: "reopen-success" });
+      refetch();
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Errore nella riapertura del mese";
+      showToast({ type: "error", position: "bottom-right", message, toastId: "reopen-error" });
+    }
+  }, [chiusuraMensile, motivoRiapertura, riapriChiusura, refetch]);
 
   const handleElimina = useCallback(async () => {
     if (!chiusuraMensile) return;
@@ -517,6 +548,16 @@ const MonthlyClosureDetails = () => {
                 onClick={handleChiudiMese}
               >
                 Chiudi Mese
+              </FormikToolbarButton>
+            )}
+
+            {isChiusa && (
+              <FormikToolbarButton
+                startIcon={<LockOpenIcon />}
+                disabled={isMutating}
+                onClick={handleApriRiapri}
+              >
+                Riapri Mese
               </FormikToolbarButton>
             )}
 
@@ -943,6 +984,52 @@ const MonthlyClosureDetails = () => {
 
           {/* Nessun giorno da gestire */}
           {esclusioniLocali.length === 0 && giorniEsclusiParsed.length === 0 && <Typography color="text.secondary">Nessun giorno mancante o escluso.</Typography>}
+      </AppDialog>
+
+      {/* Dialog: Riapertura del mese chiuso */}
+      <AppDialog
+        open={riapriModalOpen}
+        onClose={handleChiudiRiapri}
+        title="Riapri Mese"
+        maxWidth="560px"
+        width={{ xs: "95%", sm: "560px" }}
+        footer={
+          <Stack
+            direction="row"
+            spacing={1}
+            justifyContent="flex-end"
+          >
+            <Button
+              onClick={handleChiudiRiapri}
+              disabled={reopenLoading}
+            >
+              Annulla
+            </Button>
+            <Button
+              variant="contained"
+              color="warning"
+              startIcon={<LockOpenIcon />}
+              onClick={handleRiapriMese}
+              disabled={reopenLoading || !motivoRiapertura.trim()}
+            >
+              Riapri Mese
+            </Button>
+          </Stack>
+        }
+      >
+        <Typography sx={{ mb: 2 }}>
+          Il mese torna in bozza: registri e spese diventano di nuovo modificabili. Andrà richiuso al termine delle correzioni. Il motivo viene registrato nelle note della chiusura.
+        </Typography>
+        <TextField
+          label="Motivo della riapertura"
+          value={motivoRiapertura}
+          onChange={(event) => setMotivoRiapertura(event.target.value)}
+          required
+          fullWidth
+          multiline
+          minRows={2}
+          autoFocus
+        />
       </AppDialog>
     </Box>
   );

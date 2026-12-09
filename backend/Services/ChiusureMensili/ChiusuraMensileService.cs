@@ -166,6 +166,91 @@ public class ChiusuraMensileService
     }
 
     /// <summary>
+    /// Riapre una chiusura mensile CHIUSA riportandola in BOZZA, per consentire correzioni
+    /// retroattive (es. spese dimenticate). I totali della chiusura sono calcolati dai registri,
+    /// quindi basta la transizione di stato: le guard anti-retroattività
+    /// (<see cref="DataAppartieneAMeseChiusoAsync"/>) tornano a consentire le modifiche.
+    /// <para>
+    /// Si può riaprire solo l'ultimo mese chiuso: se un mese successivo è CHIUSA o RICONCILIATA
+    /// la riapertura è rifiutata. La traccia (data, utente, motivo) viene aggiunta alle Note.
+    /// </para>
+    /// </summary>
+    /// <returns>False se la chiusura non esiste.</returns>
+    /// <exception cref="InvalidOperationException">Motivo vuoto, stato diverso da CHIUSA o mese successivo chiuso.</exception>
+    public async Task<bool> RiapriMensileAsync(int chiusuraId, int? utenteId, string motivo)
+    {
+        ChiusuraMensile? chiusura = await _dbContext.ChiusureMensili
+            .FirstOrDefaultAsync(c => c.ChiusuraId == chiusuraId);
+
+        if (chiusura == null)
+            return false;
+
+        string motivoPulito = motivo?.Trim() ?? string.Empty;
+        if (motivoPulito.Length == 0)
+        {
+            throw new InvalidOperationException("Impossibile riaprire: il motivo è obbligatorio.");
+        }
+
+        if (chiusura.Stato != "CHIUSA")
+        {
+            throw new InvalidOperationException(
+                $"Impossibile riaprire: stato attuale è '{chiusura.Stato}', deve essere 'CHIUSA'"
+            );
+        }
+
+        ChiusuraMensile? successivaChiusa = await _dbContext.ChiusureMensili
+            .Where(c => (c.Anno > chiusura.Anno || (c.Anno == chiusura.Anno && c.Mese > chiusura.Mese))
+                && (c.Stato == "CHIUSA" || c.Stato == "RICONCILIATA"))
+            .OrderBy(c => c.Anno).ThenBy(c => c.Mese)
+            .FirstOrDefaultAsync();
+
+        if (successivaChiusa != null)
+        {
+            throw new InvalidOperationException(
+                $"Impossibile riaprire: il mese {successivaChiusa.Mese:D2}/{successivaChiusa.Anno} è già chiuso. Riaprire prima i mesi successivi."
+            );
+        }
+
+        string nomeUtente = utenteId.HasValue
+            ? await _dbContext.Utenti
+                .Where(u => u.Id == utenteId.Value)
+                .Select(u => u.NomeUtente)
+                .FirstOrDefaultAsync() ?? $"utente {utenteId.Value}"
+            : "utente sconosciuto";
+
+        string traccia = $"[Riaperta il {OggiInItalia():dd/MM/yyyy} da {nomeUtente}: {motivoPulito}]";
+        chiusura.Note = string.IsNullOrEmpty(chiusura.Note) ? traccia : $"{chiusura.Note}\n{traccia}";
+
+        // Transizione stato: un unico SaveChanges, quindi atomica.
+        chiusura.Stato = "BOZZA";
+        chiusura.ChiusaDa = null;
+        chiusura.ChiusaIl = null;
+        chiusura.UpdatedAt = DateTime.UtcNow;
+
+        await _dbContext.SaveChangesAsync();
+
+        _logger?.LogWarning("Chiusura {ChiusuraId} ({Mese:D2}/{Anno}) riaperta da {Utente}: {Motivo}",
+            chiusuraId, chiusura.Mese, chiusura.Anno, nomeUtente, motivoPulito);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Data odierna nel fuso italiano; se il fuso non è disponibile nel container, UTC.
+    /// </summary>
+    private static DateTime OggiInItalia()
+    {
+        try
+        {
+            return TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "Europe/Rome");
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            return DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>
     /// Aggiorna i giorni esclusi dalla validazione della chiusura mensile.
     /// Permesso solo se la chiusura è in stato BOZZA.
     /// Ogni giorno escluso deve essere nel mese/anno della chiusura, un giorno operativo,

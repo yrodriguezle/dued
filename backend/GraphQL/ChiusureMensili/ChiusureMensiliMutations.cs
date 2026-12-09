@@ -120,6 +120,42 @@ public class ChiusureMensiliMutations : ObjectGraphType
                 }
             });
 
+        // Riapre una chiusura CHIUSA (torna in BOZZA) per correzioni retroattive.
+        Field<ChiusuraMensileType>("riapriChiusuraMensile")
+            .Description("Riapre l'ultima chiusura mensile CHIUSA riportandola in BOZZA. Il motivo viene tracciato nelle note.")
+            .Argument<NonNullGraphType<IntGraphType>>("chiusuraId", "ID della chiusura")
+            .Argument<NonNullGraphType<StringGraphType>>("motivo", "Motivo della riapertura (obbligatorio)")
+            .ResolveAsync(async context =>
+            {
+                ChiusuraMensileService service = GraphQLService.GetService<ChiusuraMensileService>(context);
+                var userContext = context.UserContext as GraphQLUserContext;
+                JwtHelper jwtHelper = GraphQLService.GetService<JwtHelper>(context);
+                int chiusuraId = context.GetArgument<int>("chiusuraId");
+                string motivo = context.GetArgument<string>("motivo");
+
+                int? utenteId = null;
+                if (userContext?.Principal != null)
+                {
+                    utenteId = jwtHelper.GetUserID(userContext.Principal);
+                }
+
+                try
+                {
+                    bool success = await service.RiapriMensileAsync(chiusuraId, utenteId, motivo);
+                    if (!success)
+                    {
+                        throw new ExecutionError($"Chiusura mensile con ID {chiusuraId} non trovata");
+                    }
+
+                    // Ricarica con relazioni: in BOZZA riallinea anche i registri del mese.
+                    return await service.GetChiusuraConRelazioniAsync(chiusuraId);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new ExecutionError(ex.Message);
+                }
+            });
+
         // Delete Monthly Closure
         Field<BooleanGraphType>("eliminaChiusuraMensile")
             .Argument<NonNullGraphType<IntGraphType>>("chiusuraId")
